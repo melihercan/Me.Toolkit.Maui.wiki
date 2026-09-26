@@ -612,6 +612,88 @@ to become downloadable. In between, the version is taken but absent everywhere p
 that succeeded looks exactly like one that failed. Fifteen minutes of polling was read as evidence
 of failure; it was evidence of nothing.
 
+## Phase 10 — Me.Toolkit.Maui.Sizing
+
+The first library that is not a port. MAUI sizes are absolute; this adds relative ones —
+`WidthRequest="{me:Relative 30}"` is 30% of the parent — against the parent, the window, the
+display, a named element or an ancestor type, with `Min`/`Max` clamping, recomputed as the reference
+changes. It is a markup extension rather than the converter first proposed, because a converter
+never learns which element it is sizing. See [Design Notes](Design-Notes) for the shape.
+
+It takes `Microsoft.Maui.Controls`, the only library to, and no other package.
+
+**Behaviourally tested on the net10.0 slice**, which Nfc could not be: Controls' elements, windows,
+bindings and XAML loader all run there. The first run failed every test in which a size changed
+after binding — a binding delivers updates through a dispatcher, and a test process has none — so
+the tests install an inline one, as MAUI's own do. Four mutations — ignoring padding, keeping the
+display subscription, not watching ancestors, ignoring `Window` — each turned tests red.
+
+**Running the demo on Windows found what the tests could not**, since the net10.0 slice has no
+idiom. The obvious `{me:Relative {OnIdiom ...}}` crashed at startup: MAUI's XAML source generator
+passes a positional markup-extension argument no target property, so `OnIdiom` cannot tell it is
+producing a `double`. Named, `Percent={OnIdiom ...}`, it works. The other nesting,
+`{OnIdiom Desktop={me:Relative 30}}`, cannot work at all — the element is hidden behind an internal
+interface and the result is applied with `SetValue` — so it now throws a message giving the spelling
+that does. The crash was diagnosed by logging the unhandled exception to a file, the same technique
+as Phase 6.
+
+Verified on the running app, by reading each element's laid-out width back into a label: the 30%
+bar followed the window from 197 to 397 to 81; the `OnIdiom` bar stayed at exactly 4/3 of it at
+every size; the window-relative font held at its `Max` of 40 and its `Min` of 12; and 15% of the
+display's shorter side read 216, which is 15% of 1440 — a 4K monitor at 150% — so the
+pixel-to-device-independent conversion is right. iOS and Android are compile-verified only.
+
+Not published: no tag packs it yet.
+
+`Portrait` and `Landscape` followed, for a different percentage per orientation. Orientation is the
+window's shape rather than the reference's — a card is landscape-shaped on a portrait phone — and
+three mutations (taking it from the reference, not listening to the window, counting a square as
+landscape) each failed tests. On the running demo the same bar read 685 in a landscape window and
+711 in a narrower portrait one: the window shrank and the bar grew, because the percentage switched
+from 45 to 90.
+
+Then `To=Self` for aspect ratios, `Offset` for `calc()`, and `RelativeSizing` attached properties so
+a `Style` can carry a relative size. Two findings:
+
+- **A removed binding leaves its last value behind**, and `ClearValue` does not take it back — for
+  any MAUI binding, shown side by side with a plain `Binding`. A label taken out of a relative style
+  kept its last font size. `ClearRelativeSize` now makes the binding push the default first.
+- **MAUI's runtime XAML loader is not thread-safe on first use.** With two test classes loading
+  XAML, one run in three failed with a duplicate-key error in its assembly cache. They now share an
+  xUnit collection; fifteen consecutive runs were clean. An app loads XAML on the UI thread and never
+  meets it.
+
+Six mutations, and one survived at first: not stopping a replaced tracker changes nothing visible,
+because its binding is already gone. A test now counts the display's listeners instead. On the
+running demo a 16:9 box read 762 × 429 and 195 × 110, two halves with `Offset=-4` filled their row
+exactly at 758 + 8 + 758, and a style-applied headline sat at its `Max` of 48 and at 18.7 in a
+narrow window.
+
+### On a phone, rotated
+
+Everything above was verified by resizing a desktop window. Then it ran on a Samsung Galaxy A17
+(Android 16, 1080×2340 at 450 dpi, so 384×832 device-independent), rotated by hand, and read from
+`adb exec-out screencap` screenshots of the same measured-value labels:
+
+| | Portrait | Landscape |
+|---|---|---|
+| `Portrait=90, Landscape=45` | 290 — 90% of 322 | 309 — 45% of 687 |
+| 30% of the parent | 97 | 206 |
+| 3% of the window, clamped 12–40 | 12.0, at `Min` | 25.0 — 3% of 832 |
+| 15% of the display's shorter side | 58 | 58 |
+| `OnIdiom Phone=80` | 258 | 549 |
+| 50%, `Offset=-4`, twice | 157 each | 340 each |
+| style, 4% of the window | 15.4 | 33.3 |
+| 16:9, `To=Self` | 161 × 91 | not captured |
+
+The app kept its process through the rotation, so these are live recomputations, not a restart.
+The display row is the one only a device could settle: 58 in both orientations is 15% of
+1080 px ÷ 2.8125, so the pixel-to-device-independent conversion holds on Android, and `Shorter`
+does not change on rotation. `OnIdiom` picked the phone value on a real phone.
+
+Rotated back to portrait, every value returned exactly — 290, 258, 161 × 91, 157 — in the same
+process. Not checked: iOS.
+
 ## Settled, and not to be reopened
 
 - **`26.9.8` is the version.** Date-based, matching Blazorme and Utilme. Publishing it closes the

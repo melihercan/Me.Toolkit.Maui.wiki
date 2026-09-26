@@ -228,6 +228,79 @@ used to throw on a dispatch queue where nothing could observe it and left caller
 fails if it ever closes. Closing it needs a device-test harness, which was deliberately not taken
 on.
 
+### `Me.Toolkit.Maui.Sizing`, new rather than ported
+
+MAUI sizes are absolute numbers, and `OnIdiom`/`OnPlatform` only choose a different absolute number
+per device. This adds a relative one — a percentage of the parent (less its padding), the window,
+the main display, a named element or the nearest ancestor of a type — recomputed as the reference
+changes, the way CSS `%`, `vw` and `vh` behave.
+
+**A markup extension, not a converter.** A converter only runs when a binding source changes, never
+learns which element it is sizing, and takes its options as one unchecked string. `{me:Relative}`
+gets the element and property from `IProvideValueTarget`, builds a per-element tracker, and returns
+a binding to it, so every update after that is ordinary binding machinery.
+
+**It is the one library on `Microsoft.Maui.Controls`**, not `Core`: markup extensions, bindings,
+`VisualElement` and `Window` all live there. That is a consequence of what it does, not a change to
+the shape of the others.
+
+**`TypedBinding`, not `Binding("Value")`.** A string path is resolved by reflection over an internal
+type, which the trimmer cannot see, and iOS and Android Release builds trim. When the reference has
+no size yet the getter reports failure, which leaves the property at its own default — `-1` for
+`WidthRequest`, the platform's size for `FontSize` — rather than a value the library invented.
+
+**The display is behind a seam**, `IDisplaySize`, because `DeviceDisplay.SetCurrent` is internal and
+the net10.0 slice's `DeviceDisplay.Current` throws. It is the only reference a test cannot drive
+directly. `DeviceDisplay`'s change event is static, so an element subscribes only while it is in a
+window; a test asserts the subscription is dropped when it leaves.
+
+**Nesting with `OnIdiom` works one way, and only with a named argument** — found by running the
+demo, since the net10.0 slice has no idiom:
+
+- `{me:Relative Percent={OnIdiom ...}}` works.
+- `{me:Relative {OnIdiom ...}}` does not. For the positional argument MAUI's XAML source
+  generator passes `OnIdiom` a null target property, and `OnIdiom` throws *"Cannot determine
+  property to provide the value for"*. A named argument is passed its `PropertyInfo`.
+- `{OnIdiom Desktop={me:Relative 30}}` cannot work. The target is then the `OnIdiom` extension; the
+  element is only in `IProvideParentValues`, which is internal; and the generated code applies
+  `OnIdiom`'s result with `SetValue`, which cannot carry a binding. It throws a message giving the
+  working spelling.
+
+**Orientation is the window's shape, not the reference's.** `Portrait` and `Landscape` override
+`Percent` per orientation. The first design took the orientation from the reference, which is
+wrong in the common case: a parent card is wider than it is tall on a portrait phone too, so it
+would have said "landscape" nearly everywhere. The tracker therefore watches the element's window
+as well as its reference whenever an override is set. A square window counts as portrait, and
+outside a window `Percent` applies. MAUI has no `OnOrientation`, and a separate one nested inside
+would be evaluated once at load and never again after a rotation, so it lives in the extension.
+
+**Styles go through attached properties.** A `Setter` is shared by every element its style
+applies to, and a relative size needs a tracker per element; a markup extension in a setter has no
+element to track. `RelativeSizing.FontSize` and friends hold an immutable `RelativeSize`, converted
+from text by `RelativeSizeTypeConverter`, and create each element's binding when set. The converter
+works under the XAML source generator — checked in the demo, not assumed.
+
+**Clearing needed more than `RemoveBinding`.** MAUI keeps the last value a removed binding set, and
+`ClearValue` does not remove it — for an ordinary `Binding` too, checked side by side. So
+`ClearRelativeSize` first stops the tracker, which makes the binding report no value and MAUI apply
+the property's default, and only then removes the binding. Each element keeps one tracker per
+property, so replacing a relative size stops the old tracker; that was only observable through the
+display's listener count, and a test now watches it.
+
+**`To=Self` and `Offset`** give aspect ratios and `calc(50% - 8)`. `Self` includes the element's
+padding, since a ratio is of the outside, and a `Self` size that reads the dimension it sets is
+refused.
+
+**It has run on a phone.** Portrait to landscape on an Android 16 device, every card recomputed
+live and matched its expected value; see the [Modernization Log](Modernization-Log). iOS has not
+been run.
+
+**Unlike `Me.Toolkit.Maui.Nfc`, it has real behavioural coverage.** Elements, windows, bindings and
+the runtime XAML loader all run on the net10.0 slice of Controls, so the tests arrange real
+elements with `IView.Arrange`, resize real windows with `IWindow.FrameChanged`, and load real XAML.
+The one piece of test scaffolding is an inline dispatcher: a binding delivers source changes
+through its target's dispatcher, and a bare test process has none.
+
 ## Deletions that are not ports
 
 - **`Microsoft.Extensions.FileProviders.Xamarin`** — an empty `Class1`, referenced by nothing, not
